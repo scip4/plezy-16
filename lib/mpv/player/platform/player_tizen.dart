@@ -290,7 +290,11 @@ class PlayerTizen extends PlayerBase with VideoRectSupport {
         rest[entry.key] = entry.value;
       }
     }
-    return Media(uri.replace(queryParameters: query).toString(), headers: rest, start: media.start);
+    return Media(
+      uri.replace(queryParameters: query).toString(),
+      headers: rest,
+      start: media.start,
+    );
   }
 
   /// Native APIs support only Cookie/User-Agent. Use Jellyfin's existing query

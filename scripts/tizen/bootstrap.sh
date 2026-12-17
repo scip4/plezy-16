@@ -31,4 +31,26 @@ fi
 packages=()
 while IFS= read -r package; do packages+=("$package"); done < <(config sdk_packages)
 "$TIZEN_SDK/package-manager/package-manager-cli.bin" install --accept-license "${packages[@]}"
+# The package manager installs the newest tizen-core, which is not pinned. From
+# 10.0.19 (2026-12) its `tz` needs glibc 2.34 and fails on the focal image
+# (glibc 2.31), so flutter-tizen's .NET build stops. 10.0.18 needs glibc 2.3.4:
+# overlay it, hash-checked, when the installed `tz` cannot run here.
+tz_glibc_error() {
+	local out
+	out="$("$TIZEN_SDK/tools/tizen-core/tz" --help 2>&1 || true)"
+	[[ "$out" == *"GLIBC_2"* ]]
+}
+if tz_glibc_error; then
+	core_zip="$(mktemp)"
+	core_dir="$(mktemp -d)"
+	curl --fail --location --retry 3 \
+		https://download.tizen.org/sdk/tizenstudio/official/binary/tizen-core_10.0.18_ubuntu-64.zip -o "$core_zip"
+	echo "08b60e8f630fe0c3aafa5be9251a75d9ce173f2521375ddb803f9a3cb57f62ec  $core_zip" | sha256sum --check --quiet
+	unzip -q "$core_zip" 'data/tools/tizen-core/*' -d "$core_dir"
+	cp -a "$core_dir/data/tools/tizen-core/." "$TIZEN_SDK/tools/tizen-core/"
+	rm -rf "$core_zip" "$core_dir"
+	chmod +x "$TIZEN_SDK/tools/tizen-core/tz"
+	if tz_glibc_error; then echo 'tizen-core 10.0.18 still needs a newer glibc' >&2; exit 1; fi
+	echo 'tizen-core: using pinned 10.0.18 (installed tz needs a newer glibc).'
+fi
 "$TOOLCHAIN/bin/flutter-tizen" doctor -v

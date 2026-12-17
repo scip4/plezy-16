@@ -237,6 +237,42 @@ void main() {
     expect(calls.where((c) => c.method == 'open').length, 1);
   });
 
+  test('Plex identity headers move into the query of a tokened Plex URL', () async {
+    final player = PlayerTizen();
+    addTearDown(player.dispose);
+    await player.open(
+      Media(
+        'http://192.0.2.1:32400/library/parts/1/file.mkv?X-Plex-Token=fixture',
+        headers: {
+          'X-Plex-Client-Identifier': 'client',
+          'X-Plex-Product': 'Plezy',
+          'X-Plex-Session-Identifier': 'session',
+          'Accept': 'application/json',
+          'Accept-Language': 'en',
+          'X-Plex-Token': 'fixture',
+        },
+      ),
+    );
+    final opened = calls.where((c) => c.method == 'open').single.arguments as Map;
+    final url = Uri.parse(opened['url'] as String);
+    expect(url.host, '192.0.2.1');
+    expect(url.queryParameters['X-Plex-Token'], 'fixture');
+    expect(url.queryParameters['X-Plex-Client-Identifier'], 'client');
+    expect(url.queryParameters['X-Plex-Product'], 'Plezy');
+    expect(url.queryParameters['X-Plex-Session-Identifier'], 'session');
+    expect(url.queryParameters.containsKey('Accept'), isFalse);
+  });
+
+  test('Plex headers on a URL without a token are still rejected', () async {
+    final player = PlayerTizen();
+    addTearDown(player.dispose);
+    await expectLater(
+      player.open(Media('http://192.0.2.1:32400/video', headers: {'X-Plex-Client-Identifier': 'client'})),
+      throwsUnsupportedError,
+    );
+    expect(calls.where((c) => c.method == 'open'), isEmpty);
+  });
+
   test('a mapped video window raises the controls over it, never from the background', () async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     // As the embedder reports it, on the platform channel.

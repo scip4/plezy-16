@@ -267,6 +267,32 @@ class PlayerTizen extends PlayerBase with VideoRectSupport {
     ]);
   }
 
+  /// Plex sends its client identity (`X-Plex-Client-Identifier`, `-Product`,
+  /// `-Version`, ...) as headers on every request, which the native player
+  /// cannot send. PMS reads any `X-Plex-*` value from the query string too, so
+  /// on a Plex URL (one that already carries `X-Plex-Token`) the identity
+  /// headers move into that same URL's query. `Accept*` headers describe API
+  /// answers, not media bytes, and are dropped there. Nothing moves to another
+  /// origin, no token is added to a URL, and a value the URL already names is
+  /// left as it is. Any other URL is returned unchanged.
+  static Media withPlexHeadersInQuery(Media media) {
+    final headers = media.headers;
+    if (headers == null || headers.isEmpty) return media;
+    final uri = Uri.tryParse(media.uri);
+    if (uri == null || !uri.queryParameters.containsKey('X-Plex-Token')) return media;
+    final query = Map<String, String>.from(uri.queryParameters);
+    final rest = <String, String>{};
+    for (final entry in headers.entries) {
+      final name = entry.key.toLowerCase();
+      if (name.startsWith('x-plex-') && name != 'x-plex-token') {
+        query.putIfAbsent(entry.key, () => entry.value);
+      } else if (!['accept', 'accept-charset', 'accept-language'].contains(name)) {
+        rest[entry.key] = entry.value;
+      }
+    }
+    return Media(uri.replace(queryParameters: query).toString(), headers: rest, start: media.start);
+  }
+
   /// Native APIs support only Cookie/User-Agent. Use Jellyfin's existing query
   /// token URLs, and only elide a *redundant matching* token header. Cookies and
   /// all other headers fail closed rather than creating a partially-authenticated
@@ -301,8 +327,9 @@ class PlayerTizen extends PlayerBase with VideoRectSupport {
     Duration timelineOffset = Duration.zero,
   }) async {
     if (disposed) throw StateError('Player disposed');
-    final agent = userAgentFor(media);
-    final startPosition = media.start ?? timelineOffset;
+    final source = withPlexHeadersInQuery(media);
+    final agent = userAgentFor(source);
+    final startPosition = source.start ?? timelineOffset;
     final session = ++_session;
     _pendingSeek = null;
     _live = isLive;
@@ -324,7 +351,7 @@ class PlayerTizen extends PlayerBase with VideoRectSupport {
     _opened = true;
     try {
       await _call<void>('open', {
-        'url': media.uri,
+        'url': source.uri,
         'userAgent': agent,
         'startMs': sourcePositionFor(startPosition).inMilliseconds,
         'play': play,
